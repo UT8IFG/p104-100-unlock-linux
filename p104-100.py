@@ -80,6 +80,8 @@ WIDTH_RETRY_GAP = 0.5         # re-arm debounce when the driver clears it
 WIDTH_RETRAIN_GAP = 3.0       # minimum gap between physical width retrains
 WIDTH_RETRAIN_OBSERVE = 2.0   # observation window after a width retrain
 MAX_WIDTH_FAILS = 2           # stop retraining width after this many misses
+MAX_GEN2_ATTEMPTS = 100       # retrains per cycle before pausing
+MAX_GEN2_CYCLES = 3           # failed cycles before giving up
 RECOVERY_WARN_SEC = 10.0      # warn when the link stays below Gen2 this long
 RECOVERY_WARN_GAP = 60.0      # repeat that warning at most this often
 
@@ -88,7 +90,7 @@ TICK_DEFAULT = 0.02           # T_HOLD_PERIOD_MS = 20
 RETRAIN_GAP = 0.02            # retrain debounce inside the hold loop
 SPEED_GAP = 0.20              # 0x8C040 speed rewrite debounce
 GROUP_GAP = 0.20              # full group debounce when LCAP2 is lost
-GROUP_RETRY = 6.0             # re-run the full group after ~6 s of Gen1
+GROUP_RETRY = 6.0             # pause between Gen1 retrain cycles
 
 LOG = logging.getLogger("p104-gen2")
 
@@ -650,19 +652,23 @@ class Keeper:
     """Hold-loop equivalent of ref/P104Gen2x4.cs:2229-2338.
 
     The full register group is only replayed when the Gen2 declaration is
-    lost (or after ~6 s of Gen1).  A driver speed reset only needs a single
-    0x8C040 write, and a retrain is triggered every 20 ms.
+    lost (or at the start of a new Gen1 retrain cycle).  A driver speed reset
+    only needs a single 0x8C040 write, and a retrain is triggered every 20 ms.
+    After ``gen2_attempts`` failed retrains the card is paused for
+    ``group_retry`` seconds; after 3 such cycles it is left alone until the
+    service is restarted.
     """
 
     def __init__(self, bdf: str, tick: float, group_gap: float,
                  retrain_gap: float, speed_gap: float, group_retry: float,
-                 x16: bool = False):
+                 gen2_attempts: int = MAX_GEN2_ATTEMPTS, x16: bool = False):
         self.bdf = bdf
         self.tick = tick
         self.group_gap = group_gap
         self.retrain_gap = retrain_gap
         self.speed_gap = speed_gap
         self.group_retry = group_retry
+        self.gen2_attempts = gen2_attempts
         self.x16 = x16
         self.dev: Optional[Device] = None
         self.lost = 0
@@ -680,6 +686,10 @@ class Keeper:
         self.last_recovery_warn = 0.0
         self.mmio_warned = False
         self.declared_lost = False
+        self.gen2_fails = 0
+        self.gen2_cycles = 0
+        self.gen2_pause_until = 0.0
+        self.gen2_gave_up = False
         self.open()
 
     def open(self) -> bool:
@@ -714,6 +724,8 @@ class Keeper:
         self.open()
 
     def poll(self) -> None:
+        if self.gen2_gave_up:
+            return
         now = time.monotonic()
         if self.dev is None:
             if now < self.next_open:
@@ -732,6 +744,7 @@ class Keeper:
         declared = (cap2 & 0x6) == 0x6
         gen2 = (sta & 0xF) >= 2
         now = time.monotonic()
+        paused = not gen2 and now < self.gen2_pause_until
 
         if self.was_gen2 is not gen2:
             if gen2:
@@ -756,6 +769,9 @@ class Keeper:
         else:
             self.recovery_since = None
             self.last_recovery_warn = 0.0
+            self.gen2_fails = 0
+            self.gen2_cycles = 0
+            self.gen2_pause_until = 0.0
 
         if not declared:
             if not self.declared_lost:
@@ -802,7 +818,8 @@ class Keeper:
 
         # Fast path: restore only the speed request (C# WriteSpeedGen2).
         # Read -> write happens without any logging in between.
-        if (current & SPEED_MASK) != SPEED_GEN2 and now - self.last_speed >= self.speed_gap:
+        if (not paused and (current & SPEED_MASK) != SPEED_GEN2
+                and now - self.last_speed >= self.speed_gap):
             new = (current & ~SPEED_MASK) | SPEED_GEN2
             try:
                 self.dev.bar.write32(OFF_LINKCFG0, new)
@@ -813,22 +830,67 @@ class Keeper:
                 LOG.error("%s: 0x8C040 speed write failed: %s", self.bdf, exc)
 
         if not gen2:
-            if self.low_since is None:
-                self.low_since = now
-                self.last_retrain = 0.0
-            if now - self.last_retrain >= self.retrain_gap:
-                _write_tls(self.dev)
-                _trigger_retrain(self.dev)
-                self.last_retrain = now
-                LOG.debug("%s: Gen1 - TLS+retrain (0x%04X)", self.bdf, sta)
-            if now - self.low_since >= self.group_retry:
-                self.low_since = now
-                self.last_group = now
-                self.full_group(f"Gen1 for {self.group_retry:.0f}s")
+            self._recover_gen1(now, sta)
         else:
             self.low_since = None
             if self.x16:
                 self.maybe_arm_width(now)
+
+    def _recover_gen1(self, now: float, sta: int) -> None:
+        """Retrain a Gen1 link in cycles, then leave the card alone."""
+        if self.low_since is None:
+            self.low_since = now
+            self.gen2_fails = 0
+            self.gen2_cycles = 0
+            self.gen2_pause_until = 0.0
+            self.last_retrain = -1.0
+
+        if self.gen2_pause_until and now >= self.gen2_pause_until:
+            self.gen2_pause_until = 0.0
+            self.gen2_fails = 0
+            self.last_retrain = -1.0
+            self.full_group("Gen1 pause ended - cycle %d/%d" %
+                            (self.gen2_cycles + 1, MAX_GEN2_CYCLES))
+
+        if now < self.gen2_pause_until:
+            return
+        if now - self.last_retrain < self.retrain_gap:
+            return
+
+        if self.last_retrain >= 0.0:
+            self.gen2_fails += 1
+            if self.gen2_fails >= self.gen2_attempts:
+                self.gen2_cycles += 1
+                LOG.warning("%s: Gen2 not reached after %d retrain attempts "
+                            "(cycle %d/%d) - link is %s",
+                            self.bdf, self.gen2_attempts, self.gen2_cycles,
+                            MAX_GEN2_CYCLES, link_name(sta))
+                if self.gen2_cycles >= MAX_GEN2_CYCLES:
+                    self.gen2_gave_up = True
+                    LOG.error("%s: Gen2 not reached after %d cycles x %d retrain "
+                              "attempts (%d total, ~%.1f s) - leaving the card at "
+                              "%s; restart the service to retry",
+                              self.bdf, self.gen2_cycles, self.gen2_attempts,
+                              self.gen2_cycles * self.gen2_attempts,
+                              (self.gen2_cycles * self.gen2_attempts *
+                               self.retrain_gap +
+                               (self.gen2_cycles - 1) * self.group_retry),
+                              link_name(sta))
+                    self.close()
+                    return
+                self.gen2_pause_until = now + self.group_retry
+                self.gen2_fails = 0
+                self.last_retrain = -1.0
+                LOG.debug("%s: pausing %.0f s before cycle %d/%d",
+                          self.bdf, self.group_retry,
+                          self.gen2_cycles + 1, MAX_GEN2_CYCLES)
+                return
+
+        _write_tls(self.dev)
+        _trigger_retrain(self.dev)
+        self.last_retrain = now
+        LOG.debug("%s: Gen1 - TLS+retrain (0x%04X) [%d/%d]",
+                  self.bdf, sta, self.gen2_fails + 1, self.gen2_attempts)
 
     def maybe_arm_width(self, now: float) -> None:
         """Arm and retrain the opt-in x16 declaration once Gen2 is stable."""
@@ -864,15 +926,17 @@ class Keeper:
 
 def run_watchdog(bdfs: List[str], tick: float, group_gap: float,
                  retrain_gap: float, speed_gap: float, group_retry: float,
-                 stop: threading.Event, x16: bool = False) -> int:
+                 gen2_attempts: int, stop: threading.Event,
+                 x16: bool = False) -> int:
     if not bdfs:
         LOG.error("no NVIDIA P104-100 (10DE:1B87) found")
         return 4
     keepers = [Keeper(bdf, tick, group_gap, retrain_gap, speed_gap, group_retry,
-                      x16) for bdf in bdfs]
-    LOG.debug("watchdog: %s, tick %.0f ms, retrain gap %.0f ms, speed gap %.0f ms, x16=%s",
+                      gen2_attempts, x16) for bdf in bdfs]
+    LOG.debug("watchdog: %s, tick %.0f ms, retrain gap %.0f ms, speed gap %.0f ms, "
+              "attempts/cycle %d, x16=%s",
              ", ".join(bdfs), tick * 1000.0, retrain_gap * 1000.0,
-             speed_gap * 1000.0, "on" if x16 else "off")
+             speed_gap * 1000.0, gen2_attempts, "on" if x16 else "off")
     while not stop.is_set():
         cycle_start = time.monotonic()
         for keeper in keepers:
@@ -890,6 +954,16 @@ def run_watchdog(bdfs: List[str], tick: float, group_gap: float,
     return 0
 
 
+def positive_int(value: str) -> int:
+    try:
+        number = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be an integer") from exc
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return number
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="P104-100 PCIe Gen2 unlock and keep-alive daemon")
@@ -902,11 +976,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--min-gap", type=float, default=GROUP_GAP,
                         help="minimum seconds between full-group replays (default 0.2)")
     parser.add_argument("--retrain-gap", type=float, default=RETRAIN_GAP,
-                        help="minimum seconds between retrain triggers (default 0.02)")
+                        help="minimum seconds between retrain triggers (default 0.02 = 50/s)")
     parser.add_argument("--speed-gap", type=float, default=SPEED_GAP,
                         help="minimum seconds between 0x8C040 speed rewrites (default 0.2)")
     parser.add_argument("--group-retry", type=float, default=GROUP_RETRY,
-                        help="replay the full group after this many seconds of Gen1 (default 6)")
+                        help="pause between retrain cycles (default 6 s)")
+    parser.add_argument("--gen2-attempts", type=positive_int,
+                        default=MAX_GEN2_ATTEMPTS,
+                        help="retrain attempts per recovery cycle before pausing "
+                             "(default 100)")
     parser.add_argument("--x16", action="store_true",
                         help="also arm the x16 width declaration (default off; "
                              "unstable without AC coupling capacitors)")
@@ -958,7 +1036,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         signal.signal(signal.SIGTERM, _stop)
         signal.signal(signal.SIGINT, _stop)
         return run_watchdog(bdfs, args.interval, args.min_gap, args.retrain_gap,
-                            args.speed_gap, args.group_retry, stop, args.x16)
+                            args.speed_gap, args.group_retry,
+                            args.gen2_attempts, stop, args.x16)
     finally:
         lock.release()
 

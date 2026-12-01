@@ -127,9 +127,14 @@ The watchdog then re-checks the link on every polling tick (default 20 ms).
 While the link is Gen2 and the declaration is present, it only rewrites
 `0x8C040` when the speed field has deviated. If the declaration is lost it
 replays the full group (debounced by `--min-gap`). While the link is Gen1 it
-disarms an armed x16 declaration, retriggers TLS+retrain every `--retrain-gap`,
-and replays the full group after `--group-retry` seconds, so it keeps actively
-trying to recover the link.
+disarms an armed x16 declaration and retriggers TLS+retrain every
+`--retrain-gap` (20 ms by default, i.e. 50 attempts/s). After 100 consecutive
+failed retrains (~2 s, configurable with `--gen2-attempts`) it logs a warning,
+pauses for `--group-retry` seconds, then starts a new cycle with a full-group
+replay. Each card has its own counters. If 3 such cycles (300 retrains total,
+~18 s) fail to reach Gen2, the daemon logs an error and stops touching that
+card until the service is restarted; a successful Gen2 recovery resets the
+counters.
 
 ### Safety rules inherited from the original tool
 
@@ -326,10 +331,11 @@ sudo python3 /usr/local/p104-100/p104-100.py --status
 
 The default `INFO` level shows card discovery, the first Gen2 confirmation per
 card, lifecycle messages (signals and watchdog shutdown), `PASS` lines in
-`--once`, x16 announcements when `--x16` is used, and problems (a link that
-stays below Gen2, MMIO/config-space errors). Gen2 retrains and recoveries are
-logged at `DEBUG`; use `--log-level DEBUG` to see the full per-step register
-and retrain trace.
+`--once`, x16 announcements when `--x16` is used, and problems: a link that
+stays below Gen2, a warning after each failed retrain cycle, MMIO/config-space
+errors, and the give-up error after 3 cycles (~18 s by default). Gen2
+retrains and recoveries are logged at `DEBUG`; use `--log-level DEBUG` to see
+the full per-step register and retrain trace.
 
 Typical successful log lines:
 
@@ -347,9 +353,10 @@ the defaults.
 |---|---|---|
 | `--interval SECONDS` | `0.02` | Hold-loop tick. `0.02` is the 20 ms tick copied from the C# `HoldLoop`. |
 | `--min-gap SECONDS` | `0.2` | Debounce between full-group replays. |
-| `--retrain-gap SECONDS` | `0.02` | Debounce between TLS+retrain triggers while the link is Gen1. |
+| `--retrain-gap SECONDS` | `0.02` | Debounce between TLS+retrain triggers while the link is Gen1 (`0.02` = 50 attempts/s). |
 | `--speed-gap SECONDS` | `0.2` | Debounce between fast `0x8C040` speed rewrites. |
-| `--group-retry SECONDS` | `6` | Replay the full group after this long in Gen1. |
+| `--group-retry SECONDS` | `6` | Pause after a failed retrain cycle before the next cycle; also the full-group replay cadence. |
+| `--gen2-attempts N` | `100` | Retrain attempts per Gen1 recovery cycle before a warning and pause (`100` at the default 20 ms gap ≈ 2 s per cycle). |
 | `--x16` | off | Arm the x16 width declaration on the bus (announcement only). |
 | `--once` | off | Apply the full unlock once and exit. |
 | `--status` | off | Print the current link state of every P104-100 and exit. |
@@ -370,8 +377,11 @@ sudo python3 /usr/local/p104-100/p104-100.py --once --bdf 0000:01:00.0
 # x16 width declaration (announcement only)
 sudo python3 /usr/local/p104-100/p104-100.py --once --x16 --bdf 0000:01:00.0
 
-# Retry the full group less often on a noisy link
+# Pause longer between Gen1 retrain cycles on a noisy link
 sudo python3 /usr/local/p104-100/p104-100.py --group-retry 10
+
+# Use more retrain attempts per recovery cycle before pausing
+sudo python3 /usr/local/p104-100/p104-100.py --gen2-attempts 200
 
 # One-shot diagnostic
 sudo python3 /usr/local/p104-100/p104-100.py --once --log-level DEBUG --bdf 0000:01:00.0
@@ -434,6 +444,7 @@ already holds the lock; stop that instance and restart the unit manually.
 | `[Errno 22] Invalid argument` while mapping `resource0` | The kernel blocks user-space mappings of a driver-owned BAR (`CONFIG_IO_STRICT_DEVMEM`). Boot with `iomem=relaxed`; see [Kernel access to BAR0](#kernel-access-to-bar0-iomemrelaxed). |
 | `[Errno 1] Operation not permitted` while mapping `resource0` | Kernel lockdown (Secure Boot) or an LSM (AppArmor/SELinux) blocked the mapping. Disable Secure Boot/kernel lockdown. |
 | Gen2 declaration is present but the link stays Gen1 | Check the log with `--log-level DEBUG`; the card or slot may not support Gen2. The daemon already retrains the root port, so try `--interval 0.02` and verify the root port's `LnkCap`. |
+| `Gen2 not reached after 3 cycles x 100 retrain attempts` | The card could not train to Gen2 within ~18 s (3 cycles of 100 attempts at 20 ms, with 6 s pauses; bad riser, loose card, USB cable, or Gen1-only slot). The daemon has stopped touching that card to avoid a CPU-consuming retrain loop. Fix the hardware, then restart the service to retry. |
 | `FAIL - still ...` after all retries | The card or slot may not support Gen2 on this platform, or the link partner is a PCH port. |
 | Gen2 is not retained after the driver loads | The `NVreg_RegistryDwords` policy may be missing. Add it as described in [NVIDIA driver policy](#nvidia-driver-policy-gen2-enable) and reboot. |
 | Gen2 never appears and the root port is Gen1-only | The daemon does not pre-check the root port, so the unlock simply fails. Move the GPU to a Gen2-capable slot/riser. |
