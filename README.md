@@ -28,6 +28,13 @@ restores the factory state.
 **Hardware:** AMD Phenom(tm) II X4 965 Processor (AM3), MSI 970A-G46, 12 GB
 DDR3 (measured 3.54 GB/s), 4× NVIDIA P104-100 (two cards at x4, two at x1).
 
+> The cards are attached differently:
+>
+> · GPU 0 is connected through a flexible ribbon-cable riser (an IDE-style ribbon cable), x4.<br>
+> · GPU 1 is plugged directly into the PCIe x16 slot, x4.<br>
+> · GPU 2 uses a mining riser with a 50 cm USB cable, x1.<br>
+> · GPU 3 uses a mining riser with a 50 cm USB cable, x1.
+
 **Software:** Debian 13 (kernel 6.12.117+deb13-amd64), NVIDIA driver 550.163.01.
 
 | Direction | Gen1 (before) | Gen2 (after) |
@@ -75,10 +82,323 @@ COEFFICIENT_OF_VARIATION device_to_host_memcpy_ce 0.000250
 
 </details>
 
+**GPU latency matrix.** The P104-100 does not support PCIe peer-to-peer
+transfers, so the matrix below uses the `P2P=Disabled` path. Local GPU latency
+drops from ≈2.1 to ≈1.4 µs on the x4 cards and from ≈6.0–6.4 to ≈3.3–3.8 µs
+on the x1 cards.
+
+Gen1 (Latency Matrix, microseconds):
+
+```text
+   GPU     0      1      2      3 
+     0   2.09  11.32  19.97  21.26 
+     1  14.43   2.10  19.90  21.92 
+     2  19.58  19.23   6.02  24.04 
+     3  20.51  20.87  23.25   6.38 
+```
+
+Gen2 (Latency Matrix, microseconds):
+
+```text
+   GPU     0      1      2      3 
+     0   1.41  11.56  15.52  18.63 
+     1  13.30   1.42  15.18  18.73 
+     2  12.54  14.60   3.26  19.44 
+     3  16.52  17.25  17.35   3.79 
+```
+
+<details>
+<summary><b>p2pBandwidthLatencyTest log</b></summary>
+
+**=== PCIe GEN1 ===**
+
+```text
+./p2pBandwidthLatencyTest
+[P2P (Peer-to-Peer) GPU Bandwidth Latency Test]
+Device: 0, NVIDIA P104-100, pciBusID: 1, pciDeviceID: 0, pciDomainID:0
+Device: 1, NVIDIA P104-100, pciBusID: 2, pciDeviceID: 0, pciDomainID:0
+Device: 2, NVIDIA P104-100, pciBusID: 4, pciDeviceID: 0, pciDomainID:0
+Device: 3, NVIDIA P104-100, pciBusID: 7, pciDeviceID: 0, pciDomainID:0
+
+Device=0 CAN Access Peer Device=1
+Device=0 CAN Access Peer Device=2
+Device=0 CAN Access Peer Device=3
+Device=1 CAN Access Peer Device=0
+Device=1 CAN Access Peer Device=2
+Device=1 CAN Access Peer Device=3
+Device=2 CAN Access Peer Device=0
+Device=2 CAN Access Peer Device=1
+Device=2 CAN Access Peer Device=3
+Device=3 CAN Access Peer Device=0
+Device=3 CAN Access Peer Device=1
+Device=3 CAN Access Peer Device=2
+
+***NOTE: In case a device doesn't have P2P access to other one, it falls back to normal memcopy procedure.
+So you can see lesser Bandwidth (GB/s) and unstable Latency (us) in those cases.
+
+P2P Connectivity Matrix
+     D\D     0     1     2     3
+     0	     1     1     1     1
+     1	     1     1     1     1
+     2	     1     1     1     1
+     3	     1     1     1     1
+Unidirectional P2P=Disabled Bandwidth Matrix (GB/s)
+   D\D     0      1      2      3 
+     0 286.54   0.74   0.18   0.18 
+     1   0.74 288.02   0.18   0.18 
+     2   0.21   0.21 285.96   0.18 
+     3   0.21   0.21   0.18 285.44 
+Unidirectional P2P=Enabled Bandwidth (P2P Writes) Matrix (GB/s)
+   D\D     0      1      2      3 
+     0 287.01   0.68   0.66   0.66 
+     1   0.67 288.07   0.67   0.68 
+     2   0.20   0.20 285.96   0.20 
+     3   0.20   0.20   0.20 285.34 
+Bidirectional P2P=Disabled Bandwidth Matrix (GB/s)
+   D\D     0      1      2      3 
+     0 130.46   1.07   0.27   0.27 
+     1   1.07 287.78   0.27   0.27 
+     2   0.28   0.28 283.50   0.26 
+     3   0.28   0.28   0.26 283.60 
+Bidirectional P2P=Enabled Bandwidth Matrix (GB/s)
+   D\D     0      1      2      3 
+     0 286.83   1.31   0.40   0.40 
+     1   1.33 287.12   0.40   0.40 
+     2   0.39   0.40 284.25   0.39 
+     3   0.40   0.40   0.39 283.70 
+P2P=Disabled Latency Matrix (us)
+   GPU     0      1      2      3 
+     0   2.09  11.32  19.97  21.26 
+     1  14.43   2.10  19.90  21.92 
+     2  19.58  19.23   6.02  24.04 
+     3  20.51  20.87  23.25   6.38 
+
+   CPU     0      1      2      3 
+     0   3.84   8.13   8.00   8.00 
+     1   8.06   3.67   8.29   7.83 
+     2   8.15   7.78   3.78   7.75 
+     3   7.95   7.46   7.58   3.70 
+P2P=Enabled Latency (P2P Writes) Matrix (us)
+   GPU     0      1      2      3 
+     0   2.10 49351.90 49351.87 49351.92 
+     1 49352.95   2.10 49352.99 49352.94 
+     2 49352.45 49352.47   5.96 49352.42 
+     3 49353.37 49353.15 49353.17   6.43 
+
+   CPU     0      1      2      3 
+     0   3.76   2.77   2.82   2.78 
+     1   2.91   3.74   2.87   2.86 
+     2   3.02   2.92   3.96   2.85 
+     3   2.99   2.93   2.88   3.89 
+
+NOTE: The CUDA Samples are not meant for performance measurements. Results may vary when GPU Boost is enabled.
+```
+
+**=== PCIe GEN2 ===**
+
+```text
+./p2pBandwidthLatencyTest
+[P2P (Peer-to-Peer) GPU Bandwidth Latency Test]
+Device: 0, NVIDIA P104-100, pciBusID: 1, pciDeviceID: 0, pciDomainID:0
+Device: 1, NVIDIA P104-100, pciBusID: 2, pciDeviceID: 0, pciDomainID:0
+Device: 2, NVIDIA P104-100, pciBusID: 4, pciDeviceID: 0, pciDomainID:0
+Device: 3, NVIDIA P104-100, pciBusID: 7, pciDeviceID: 0, pciDomainID:0
+Device=0 CAN Access Peer Device=1
+Device=0 CAN Access Peer Device=2
+Device=0 CAN Access Peer Device=3
+Device=1 CAN Access Peer Device=0
+Device=1 CAN Access Peer Device=2
+Device=1 CAN Access Peer Device=3
+Device=2 CAN Access Peer Device=0
+Device=2 CAN Access Peer Device=1
+Device=2 CAN Access Peer Device=3
+Device=3 CAN Access Peer Device=0
+Device=3 CAN Access Peer Device=1
+Device=3 CAN Access Peer Device=2
+
+***NOTE: In case a device doesn't have P2P access to other one, it falls back to normal memcopy procedure.
+So you can see lesser Bandwidth (GB/s) and unstable Latency (us) in those cases.
+
+P2P Connectivity Matrix
+     D\D     0     1     2     3
+     0	     1     1     1     1
+     1	     1     1     1     1
+     2	     1     1     1     1
+     3	     1     1     1     1
+Unidirectional P2P=Disabled Bandwidth Matrix (GB/s)
+   D\D     0      1      2      3 
+     0 287.97   1.41   0.36   0.34 
+     1   1.36 288.34   0.36   0.35 
+     2   0.43   0.43 287.22   0.36 
+     3   0.43   0.43   0.36 287.22 
+Unidirectional P2P=Enabled Bandwidth (P2P Writes) Matrix (GB/s)
+   D\D     0      1      2      3 
+     0 287.33   0.82   0.81   0.72 
+     1   0.80 288.34   0.74   0.79 
+     2   0.37   0.37 287.17   0.37 
+     3   0.38   0.37   0.37 287.38 
+Bidirectional P2P=Disabled Bandwidth Matrix (GB/s)
+   D\D     0      1      2      3 
+     0 286.07   2.12   0.55   0.54 
+     1   2.12 287.99   0.55   0.53 
+     2   0.55   0.56 285.34   0.51 
+     3   0.55   0.55   0.52 285.26 
+Bidirectional P2P=Enabled Bandwidth Matrix (GB/s)
+   D\D     0      1      2      3 
+     0 287.41   1.47   0.75   0.74 
+     1   1.57 287.93   0.75   0.74 
+     2   0.74   0.75 286.43   0.75 
+     3   0.75   0.75   0.75 286.04 
+P2P=Disabled Latency Matrix (us)
+   GPU     0      1      2      3 
+     0   1.41  11.56  15.52  18.63 
+     1  13.30   1.42  15.18  18.73 
+     2  12.54  14.60   3.26  19.44 
+     3  16.52  17.25  17.35   3.79 
+
+   CPU     0      1      2      3 
+     0   3.79   8.08   8.18   7.94 
+     1   7.99   3.80   7.51   7.70 
+     2   7.95   7.56   3.72   7.67 
+     3   8.34   7.64   7.47   3.80 
+P2P=Enabled Latency (P2P Writes) Matrix (us)
+   GPU     0      1      2      3 
+     0   1.40 49351.95 49351.82 49351.88 
+     1 49352.98   1.44 49353.00 49352.88 
+     2 49352.56 49352.39   3.26 49352.39 
+     3 49353.24 49353.16 49353.10   3.77 
+
+   CPU     0      1      2      3 
+     0   3.80   2.75   2.83   2.78 
+     1   2.83   3.92   2.75   2.77 
+     2   3.16   2.80   3.85   2.76 
+     3   2.89   2.85   2.84   3.91 
+
+NOTE: The CUDA Samples are not meant for performance measurements. Results may vary when GPU Boost is enabled.
+```
+
+</details>
+
+### Inference throughput after the Gen2 unlock
+
 The screenshot below shows `nvtop` during `llama.cpp` inference of
 Qwen3.6-35B-A3B.
 
 <a href="img/nvtop.png"><img src="img/nvtop.png" width="900" alt="nvtop during llama.cpp inference: all P104-100 cards at PCIe Gen2"></a>
+
+Both models were benchmarked with `llama-bench` using an 8192-token prefill and
+512-token generation (`-p 8192 -n 512 -r 3`, 3 repetitions) and flash attention
+enabled (`-fa on`). In both tables the first row is prefill and the second row
+is generation.
+
+Two models were tested, each in its own mode: the sparse MoE model with layer
+splitting (`-sm layer`) and the dense model with tensor splitting
+(`-sm tensor`). The tensor-parallel runs were launched with
+`NCCL_P2P_DISABLE=1`.
+
+**MoE model — Qwen3.6-35B-A3B (Q4_K_M, 35.51 B total, ~3 B active per token), layer split (`-sm layer`):**
+
+| Model | Type | Gen1 (t/s) | Gen2 (t/s) | Speed-up vs Gen1 |
+|---|---|---|---|---|
+| Qwen3.6-35B | MoE | 1885.11 ± 1.30 | 1989.46 ± 8.54 | **+5.5%** |
+| Qwen3.6-35B | MoE | 33.68 ± 0.15 | 38.90 ± 0.24 | **+15.5%** |
+
+> With MTP (multi-token prediction) enabled, the same model reached ≈59–60 t/s
+> generation while writing software code, with ~5,500 tokens generated, versus
+> 38.90 t/s without MTP in the table above.
+
+**Dense model — Qwen3.8-27B (Q4_K_XL, 27.32 B total), tensor parallel (`-sm tensor`):**
+
+| Model | Type | Gen1 (t/s) | Gen2 (t/s) | Speed-up vs Gen1 |
+|---|---|---|---|---|
+| Qwen3.8-27B | Dense | 63.94 ± 0.01 | 113.13 ± 0.04 | **+76.9%** |
+| Qwen3.8-27B | Dense | 12.50 ± 0.01 | 17.57 ± 0.03 | **+40.6%** |
+
+> With MTP enabled, the same model reached ≈21 t/s generation while writing
+> software code, with ~6,000 tokens generated, versus 17.57 t/s without MTP in
+> the table above.
+
+After the Gen2 unlock, the layer-split MoE model gains **+5.5%** in prefill and
+**+15.5%** in generation. The tensor-parallel dense model gains **+76.9%** in
+prefill and **+40.6%** in generation.
+
+<details>
+<summary><b>llama-bench log — Qwen3.6-35B-A3B (layer split)</b></summary>
+
+**=== PCIe GEN1 ===**
+
+```text
+llama-bench -m ~/models/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf -fa on -p 8192 -n 512 -r 3 -sm layer --load-mode dio 
+ggml_cuda_init: found 4 CUDA devices (Total VRAM: 32437 MiB):
+  Device 0: NVIDIA P104-100, compute capability 6.1, VMM: yes, VRAM: 8109 MiB
+  Device 1: NVIDIA P104-100, compute capability 6.1, VMM: yes, VRAM: 8109 MiB
+  Device 2: NVIDIA P104-100, compute capability 6.1, VMM: yes, VRAM: 8109 MiB
+  Device 3: NVIDIA P104-100, compute capability 6.1, VMM: yes, VRAM: 8109 MiB
+| model                          |       size |     params | backend    | ngl |  fa |         lm |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | --: | --: | ---------: | --------------: | -------------------: |
+| qwen35moe 35B.A3B Q4_K - Medium |  21.10 GiB |    35.51 B | CUDA       |  -1 |   1 |        dio |          pp8192 |       1885.11 ± 1.30 |
+| qwen35moe 35B.A3B Q4_K - Medium |  21.10 GiB |    35.51 B | CUDA       |  -1 |   1 |        dio |           tg512 |         33.68 ± 0.15 |
+
+build: 18b74fa41 (12425)
+```
+
+**=== PCIe GEN2 ===**
+
+```text
+llama-bench -m ~/models/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf -fa on -p 8192 -n 512 -r 3 -sm layer --load-mode dio 
+ggml_cuda_init: found 4 CUDA devices (Total VRAM: 32437 MiB):
+  Device 0: NVIDIA P104-100, compute capability 6.1, VMM: yes, VRAM: 8109 MiB
+  Device 1: NVIDIA P104-100, compute capability 6.1, VMM: yes, VRAM: 8109 MiB
+  Device 2: NVIDIA P104-100, compute capability 6.1, VMM: yes, VRAM: 8109 MiB
+  Device 3: NVIDIA P104-100, compute capability 6.1, VMM: yes, VRAM: 8109 MiB
+| model                          |       size |     params | backend    | ngl |  fa |         lm |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | --: | --: | ---------: | --------------: | -------------------: |
+| qwen35moe 35B.A3B Q4_K - Medium |  21.10 GiB |    35.51 B | CUDA       |  -1 |   1 |        dio |          pp8192 |       1989.46 ± 8.54 |
+| qwen35moe 35B.A3B Q4_K - Medium |  21.10 GiB |    35.51 B | CUDA       |  -1 |   1 |        dio |           tg512 |         38.90 ± 0.24 |
+
+build: 18b74fa41 (12425)
+```
+
+</details>
+
+<details>
+<summary><b>llama-bench log — Qwen3.8-27B (tensor parallel)</b></summary>
+
+**=== PCIe GEN1 ===**
+
+```text
+NCCL_P2P_DISABLE=1 llama-bench -m ~/models/Qwen3.8-27B-UD-Q4_K_XL.gguf -fa on -p 8192 -n 512 -r 3 -sm tensor --load-mode dio 
+ggml_cuda_init: found 4 CUDA devices (Total VRAM: 32437 MiB):
+  Device 0: NVIDIA P104-100, compute capability 6.1, VMM: yes, VRAM: 8109 MiB
+  Device 1: NVIDIA P104-100, compute capability 6.1, VMM: yes, VRAM: 8109 MiB
+  Device 2: NVIDIA P104-100, compute capability 6.1, VMM: yes, VRAM: 8109 MiB
+  Device 3: NVIDIA P104-100, compute capability 6.1, VMM: yes, VRAM: 8109 MiB
+| model                          |       size |     params | backend    | ngl |     sm |  fa |         lm |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | --: | -----: | --: | ---------: | --------------: | -------------------: |
+| qwen35 27B Q4_K - Medium       |  16.34 GiB |    27.32 B | CUDA       |  -1 | tensor |   1 |        dio |          pp8192 |         63.94 ± 0.01 |
+| qwen35 27B Q4_K - Medium       |  16.34 GiB |    27.32 B | CUDA       |  -1 | tensor |   1 |        dio |           tg512 |         12.50 ± 0.01 |
+
+build: 18b74fa41 (12425)
+```
+
+**=== PCIe GEN2 ===**
+
+```text
+NCCL_P2P_DISABLE=1 llama-bench -m ~/models/Qwen3.8-27B-UD-Q4_K_XL.gguf -fa on -p 8192 -n 512 -r 3 -sm tensor --load-mode dio 
+ggml_cuda_init: found 4 CUDA devices (Total VRAM: 32437 MiB):
+  Device 0: NVIDIA P104-100, compute capability 6.1, VMM: yes, VRAM: 8109 MiB
+  Device 1: NVIDIA P104-100, compute capability 6.1, VMM: yes, VRAM: 8109 MiB
+  Device 2: NVIDIA P104-100, compute capability 6.1, VMM: yes, VRAM: 8109 MiB
+  Device 3: NVIDIA P104-100, compute capability 6.1, VMM: yes, VRAM: 8109 MiB
+| model                          |       size |     params | backend    | ngl |     sm |  fa |         lm |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | --: | -----: | --: | ---------: | --------------: | -------------------: |
+| qwen35 27B Q4_K - Medium       |  16.34 GiB |    27.32 B | CUDA       |  -1 | tensor |   1 |        dio |          pp8192 |        113.13 ± 0.04 |
+| qwen35 27B Q4_K - Medium       |  16.34 GiB |    27.32 B | CUDA       |  -1 | tensor |   1 |        dio |           tg512 |         17.57 ± 0.03 |
+
+build: 18b74fa41 (12425)
+```
+
+</details>
 
 ## Attribution
 
