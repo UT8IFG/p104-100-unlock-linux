@@ -286,15 +286,15 @@ Qwen3.6-35B-A3B.
 
 <a href="img/nvtop.png"><img src="img/nvtop.png" width="900" alt="nvtop during llama.cpp inference: all P104-100 cards at PCIe Gen2"></a>
 
+Two models were tested: the sparse MoE model Qwen3.6-35B-A3B with layer
+splitting (`-sm layer`) and the dense model Qwen3.8-27B with tensor splitting
+(`-sm tensor`). The tensor-parallel runs were launched with
+`NCCL_P2P_DISABLE=1`.
+
 Both models were benchmarked with `llama-bench` using an 8192-token prefill and
 512-token generation (`-p 8192 -n 512 -r 3`, 3 repetitions) and flash attention
 enabled (`-fa on`). In both tables the first row is prefill and the second row
 is generation.
-
-Two models were tested, each in its own mode: the sparse MoE model with layer
-splitting (`-sm layer`) and the dense model with tensor splitting
-(`-sm tensor`). The tensor-parallel runs were launched with
-`NCCL_P2P_DISABLE=1`.
 
 **MoE model — Qwen3.6-35B-A3B (Q4_K_M, 35.51 B total, ~3 B active per token), layer split (`-sm layer`):**
 
