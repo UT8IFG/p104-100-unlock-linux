@@ -286,17 +286,17 @@ Qwen3.6-35B-A3B.
 
 <a href="img/nvtop.png"><img src="img/nvtop.png" width="900" alt="nvtop during llama.cpp inference: all P104-100 cards at PCIe Gen2"></a>
 
-Two models were tested: the sparse MoE model Qwen3.6-35B-A3B with layer
-splitting (`-sm layer`) and the dense model Qwen3.8-27B with tensor splitting
-(`-sm tensor`). The tensor-parallel runs were launched with
-`NCCL_P2P_DISABLE=1`.
+Two models were tested: the sparse MoE model Qwen3.6-35B-A3B
+using pipeline parallelism (`-sm layer`) and the dense model
+Qwen3.8-27B using tensor parallelism (`-sm tensor`). The
+tensor-parallel runs were launched with `NCCL_P2P_DISABLE=1`.
 
 Both models were benchmarked with `llama-bench` using an 8192-token prefill and
 512-token generation (`-p 8192 -n 512 -r 3`, 3 repetitions) and flash attention
 enabled (`-fa on`). In both tables the first row is prefill and the second row
 is generation.
 
-**MoE model — Qwen3.6-35B-A3B (Q4_K_M, 35.51 B total, ~3 B active per token), layer split (`-sm layer`):**
+**MoE model — Qwen3.6-35B-A3B (Q4_K_M, 35.51 B total, ~3 B active per token), pipeline parallelism (`-sm layer`):**
 
 | Model | Type | Gen1 (t/s) | Gen2 (t/s) | Speed-up vs Gen1 |
 |---|---|---|---|---|
@@ -307,7 +307,7 @@ is generation.
 > generation while writing software code, with ~5,500 tokens generated, versus
 > 38.90 t/s without MTP in the table above.
 
-**Dense model — Qwen3.8-27B (Q4_K_XL, 27.32 B total), tensor parallel (`-sm tensor`):**
+**Dense model — Qwen3.8-27B (Q4_K_XL, 27.32 B total), tensor parallelism (`-sm tensor`):**
 
 | Model | Type | Gen1 (t/s) | Gen2 (t/s) | Speed-up vs Gen1 |
 |---|---|---|---|---|
@@ -318,12 +318,12 @@ is generation.
 > software code, with ~6,000 tokens generated, versus 17.57 t/s without MTP in
 > the table above.
 
-After the Gen2 unlock, the layer-split MoE model gains **+5.5%** in prefill and
-**+15.5%** in generation. The tensor-parallel dense model gains **+76.9%** in
-prefill and **+40.6%** in generation.
+After the Gen2 unlock, the pipeline-parallel MoE model gains **+5.5%** in
+prefill and **+15.5%** in generation. The tensor-parallel dense model gains
+**+76.9%** in prefill and **+40.6%** in generation.
 
 <details>
-<summary><b>llama-bench log — Qwen3.6-35B-A3B (layer split)</b></summary>
+<summary><b>llama-bench log — Qwen3.6-35B-A3B (pipeline parallelism)</b></summary>
 
 **=== PCIe GEN1 ===**
 
@@ -362,7 +362,7 @@ build: 18b74fa41 (12425)
 </details>
 
 <details>
-<summary><b>llama-bench log — Qwen3.8-27B (tensor parallel)</b></summary>
+<summary><b>llama-bench log — Qwen3.8-27B (tensor parallelism)</b></summary>
 
 **=== PCIe GEN1 ===**
 
