@@ -37,6 +37,7 @@ DEVICE_P104 = 0x1B87
 SYSFS_PCI = Path("/sys/bus/pci/devices")
 LOCK_PATH = Path("/run/lock/p104-100.lock")
 EXIT_ALREADY_RUNNING = 3
+DAEMON_VERSION = "1.1"
 
 OFF_LINKCFG0 = 0x8C040
 OFF_LTSSM = 0x8872C
@@ -967,6 +968,10 @@ def positive_int(value: str) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="P104-100 PCIe Gen2 unlock and keep-alive daemon")
+    parser.add_argument(
+        "--version", action="version",
+        version=f"P104-100 PCIe Gen2 unlock and keep-alive daemon v.{DAEMON_VERSION}",
+        help="print current version and exit")
     parser.add_argument("--status", action="store_true",
                         help="print link state for every P104-100 and exit")
     parser.add_argument("--once", action="store_true",
